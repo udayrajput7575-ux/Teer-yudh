@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>Teer Yudh</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#9fd3e0}
+canvas{display:block;width:100%;height:100%;touch-action:none}
+#menu{position:fixed;inset:0;display:flex;flex-direction:column;gap:12px;align-items:center;justify-content:center;background:#9fd3e0;font-family:sans-serif;color:#14213d}
+#menu[hidden]{display:none}
+button,input{font-size:18px;padding:10px;width:220px;box-sizing:border-box;border-radius:8px;border:2px solid #14213d}
+button{background:#14213d;color:#fff}
+</style>
+</head>
+<body>
+<canvas id="c" aria-label="Teer Yudh archery game"></canvas>
+<div id="menu">
+<h2 style="margin:0">Teer Yudh</h2>
+<button id="solo">Computer se khelo</button>
+<button id="make">Room banao</button>
+<input id="code" placeholder="Room code" maxlength="6" autocapitalize="characters">
+<button id="join">Room join karo</button>
+<div id="err" role="alert"></div>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/firebase@10.12.2/firebase-app-compat.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/firebase@10.12.2/firebase-database-compat.js"></script>
+<script>
+const config={
+  apiKey:"AIzaSyDkuXyR4X9RP0ENtI6G7hsema8g7OhHark",
+  authDomain:"teer-yudh.firebaseapp.com",
+  databaseURL:"https://teer-yudh-default-rtdb.asia-southeast1.firebasedatabase.app",
+  projectId:"teer-yudh",
+  storageBucket:"teer-yudh.firebasestorage.app",
+  messagingSenderId:"410625803167",
+  appId:"1:410625803167:web:8e0968422af07cad2df3aa"
+};
+let room=null,side=0,shots=0,sent=false,acc=0;
+const $=id=>document.getElementById(id);
+function open_(code){
+  if(!window.firebase)throw Error('Internet check karo');
+  if(!firebase.apps.length)firebase.initializeApp(config);
+  return firebase.database().ref('rooms/'+code);
+}
+function play(){$('menu').hidden=true;reset()}
+function listen(){
+  const ref=room.child('shots/s'+shots);
+  ref.on('value',s=>{
+    const v=s.val();
+    if(!v)return;
+    ref.off();shots++;sent=false;
+    shoot(turn,v.vx,v.vy);
+  });
+}
+function start(){
+  msg=side?'Dost ki baari':'Aapki baari';
+  listen();
+}
+function fail(e){$('menu').hidden=false;$('err').textContent='Nahi hua: '+e.message;room=null}
+$('solo').onclick=play;
+$('make').onclick=async()=>{
+  try{
+    const code=Math.random().toString(36).slice(2,8).toUpperCase().padEnd(6,'X');
+    const ref=open_(code);
+    await ref.child('host').set(true);
+    room=ref;side=0;play();
+    msg='Room code: '+code+' (dost ko bhejo)';
+    ref.child('guest').on('value',s=>{if(s.val()){ref.child('guest').off();start()}});
+  }catch(e){fail(e)}
+};
+$('join').onclick=async()=>{
+  try{
+    const ref=open_($('code').value.trim().toUpperCase()||'X');
+    await ref.child('guest').set(true);
+    room=ref;side=1;play();start();
+  }catch(e){fail(Error('code galat hai ya room bhar gaya'))}
+};
+const c=document.getElementById('c'),x=c.getContext('2d');
+const W=800,H=450,G=380,FLOOR=370;
+let me,bot,arrow,turn,drag,msg,wait;
+
+function reset(){
+  me={x:90,hp:100,dir:1,col:'#1d3557'};
+  bot={x:710,hp:100,dir:-1,col:'#9b2226'};
+  arrow=null;drag=null;turn=me;wait=0;
+  msg='Peeche kheencho aur chhodo';acc=0;
+}
+function size(){c.width=innerWidth;c.height=innerHeight}
+function view(){
+  const s=Math.min(c.width/W,c.height/H);
+  return {s,ox:(c.width-W*s)/2,oy:(c.height-H*s)/2};
+}
+function pos(e){const v=view();return {x:(e.clientX-v.ox)/v.s,y:(e.clientY-v.oy)/v.s}}
+function shoot(a,vx,vy){
+  arrow={x:a.x+a.dir*25,y:FLOOR-55,vx,vy,by:a};
+  msg='';
+}
+function aim(p){
+  let vx=(drag.x-p.x)*4,vy=(drag.y-p.y)*4;
+  const sp=Math.hypot(vx,vy),k=sp>700?700/sp:1;
+  return {vx:vx*k,vy:vy*k,sp};
+}
+c.onpointerdown=e=>{
+  if(!me.hp||!bot.hp){if(room)location.reload();else reset();return}
+  const mine=room?(shots%2===side&&turn===(side?bot:me)&&!sent&&msg==='Aapki baari'):turn===me;
+  if(mine&&!arrow){drag=pos(e);drag.now=drag;c.setPointerCapture(e.pointerId)}
+};
+c.onpointermove=e=>{if(drag)drag.now=pos(e)};
+c.onpointerup=e=>{
+  if(!drag)return;
+  const a=aim(pos(e));drag=null;
+  if(a.sp<=60)return;
+  if(!room){shoot(me,a.vx,a.vy);return}
+  sent=true;
+  room.child('shots/s'+shots).set({vx:a.vx,vy:a.vy}).catch(()=>{sent=false;msg='Teer nahi gaya, internet check karo'});
+};
+c.onpointercancel=()=>drag=null;
+
+function botShoot(){
+  const t=0.9+Math.random()*0.5;
+  const dx=me.x-(bot.x-25)+(Math.random()-.5)*130;
+  shoot(bot,dx/t,(10-G*t*t/2)/t);
+}
+function endTurn(){
+  const by=arrow.by;arrow=null;acc=0;
+  const mineHp=side?bot.hp:me.hp;
+  if(!me.hp||!bot.hp){msg=(mineHp?'Aap jeet gaye':'Aap haar gaye')+'. Dobara khelne ke liye tap karo';return}
+  turn=by===me?bot:me;
+  wait=!room&&turn===bot?0.8:0;
+  const my=turn===(side?bot:me);
+  msg=my?'Aapki baari':(room?'Dost ki baari':'Computer ki baari');
+  if(room)listen();
+}
+function update(dt){
+  if(wait>0){wait-=dt;if(wait<=0)botShoot();return}
+  if(!arrow)return;
+  acc+=dt;
+  const d=1/240;
+  while(acc>=d&&arrow){
+    acc-=d;
+    arrow.vy+=G*d;arrow.x+=arrow.vx*d;arrow.y+=arrow.vy*d;
+    const t=arrow.by===me?bot:me;
+    const head=Math.hypot(arrow.x-t.x,arrow.y-(FLOOR-78))<13;
+    const body=Math.abs(arrow.x-t.x)<14&&arrow.y>FLOOR-66&&arrow.y<FLOOR;
+    if(head||body){t.hp=Math.max(0,t.hp-(head?50:25));endTurn()}
+    else if(arrow.y>FLOOR||arrow.x<0||arrow.x>W)endTurn();
+  }
+}
+function line(a,b,c2,d){x.beginPath();x.moveTo(a,b);x.lineTo(c2,d);x.stroke()}
+function archer(a){
+  x.strokeStyle=x.fillStyle=a.col;x.lineWidth=6;x.lineCap='round';
+  x.beginPath();x.arc(a.x,FLOOR-78,11,0,7);x.fill();
+  line(a.x,FLOOR-66,a.x,FLOOR-30);
+  line(a.x,FLOOR-30,a.x-10,FLOOR);line(a.x,FLOOR-30,a.x+10,FLOOR);
+  line(a.x,FLOOR-55,a.x+a.dir*22,FLOOR-55);
+  x.lineWidth=3;x.strokeStyle='#6f4518';
+  x.beginPath();x.arc(a.x+a.dir*14,FLOOR-55,24,a.dir>0?-1.2:1.94,a.dir>0?1.2:4.34);x.stroke();
+  x.fillStyle='#fff';x.fillRect(a.x-50,30,100,14);
+  x.fillStyle=a.col;x.fillRect(a.x-50,30,a.hp,14);
+}
+function draw(){
+  x.setTransform(1,0,0,1,0,0);
+  x.fillStyle='#9fd3e0';x.fillRect(0,0,c.width,c.height);
+  const v=view();x.setTransform(v.s,0,0,v.s,v.ox,v.oy);
+  x.fillStyle='#588157';x.fillRect(-W,FLOOR,W*3,H);
+  archer(me);archer(bot);
+  if(arrow){
+    const n=Math.atan2(arrow.vy,arrow.vx);
+    x.strokeStyle='#222';x.lineWidth=3;
+    line(arrow.x-Math.cos(n)*30,arrow.y-Math.sin(n)*30,arrow.x,arrow.y);
+  }
+  if(drag){
+    const a=aim(drag.now);
+    x.fillStyle='#222';
+    for(let i=1;i<=6;i++){
+      const t=i*.07;
+      x.beginPath();x.arc(turn.x+turn.dir*25+a.vx*t,FLOOR-55+a.vy*t+G*t*t/2,3,0,7);x.fill();
+    }
+  }
+  x.fillStyle='#14213d';x.font='bold 22px sans-serif';x.textAlign='center';
+  x.fillText(msg,W/2,90);
+}
+let last=0;
+function loop(t){
+  update(Math.min((t-last)/1000,.033));last=t;
+  draw();requestAnimationFrame(loop);
+}
+onresize=size;size();reset();requestAnimationFrame(loop);
+</script>
+</body>
+</html>
